@@ -1,6 +1,6 @@
 <div align="center">
 
-### 🛵 쉼부름 · NaengSam
+### 🛵 쉼부름 
 
 `Softeer Bootcamp 8th · WEB Team 3`
 
