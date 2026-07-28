@@ -1,0 +1,39 @@
+<div align="center">
+
+### 🛵 쉼부름 · NaengSam
+
+`Softeer Bootcamp 8th · WEB Team 3`
+
+</div>
+
+---
+
+**🏠 시작하기**
+
+- [[홈|Home]]
+
+**📋 기획 · 설계**
+
+- [[기능 명세서]]
+
+**🧠 기술 결정 기록 (ADR)**
+
+- [[세션 vs 토큰|세션(Sessions)-VS-토큰(Token)]]
+
+**🗓️ 데일리 스크럼**
+
+- `1주차`
+  - [[7/21 · 화|07-21]]
+  - [[7/22 · 수|07-22]]
+  - [[7/23 · 목|07-23]]
+  - [[7/24 · 금|07-24]]
+- `2주차`
+  - [[7/27 · 월|07-27]]
+
+---
+
+<div align="center">
+
+[![Repo](https://img.shields.io/badge/GitHub-Repository-181717?logo=github&logoColor=white)](https://github.com/softeerbootcamp-8th/WEB-Team3-NaengSam)
+
+</div>
