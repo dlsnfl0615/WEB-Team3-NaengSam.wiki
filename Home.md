@@ -1,6 +1,6 @@
 <div align="center">
 
-# 🛵 쉼부름 · NaengSam
+# 🛵 쉼부름 
 
 **근거리 서류 · 샘플 · 비품을 오가는 사람의 손으로 전하는 P2P 배송 플랫폼**
 
@@ -25,8 +25,7 @@
 | :---: | :---: | --- |
 | 🙋 요청자 | **부르미** (P1) | 근거리 서류·샘플·비품 전달이 필요한 사무직 실무자 |
 | 🛵 수행자 | **드리미** (P2) | 동선 중 유휴 시간에 배송을 수행하고 보수를 받는 직장인 |
-| 🏪 소상공인 | P3 | 반복적 소형 배송 수요 (구독 모델 대상) |
-| 🚚 파트너 기사 | P4 | 미매칭 건을 수주하는 전문 퀵/용달 (폴백 파트너) |
+| 🚚 파트너 기사 | P3 | 미매칭 건을 수주하는 전문 퀵/용달 (폴백 파트너) |
 | 🛠️ 운영자 | Admin | 인증 심사, 신고 처리, 요청 모니터링 |
 
 ---
@@ -52,8 +51,11 @@
 
 ---
 
-## 👥 Team 3
+## 👥 팀원
 
-**석희 · 현성 · 동혁 · 현서**
+| [서석희](https://github.com/seoki180) | [이동혁](https://github.com/hyeok2044) | [임현성](https://github.com/hwhyeons) | [정현서](https://github.com/dlsnfl0615) |
+| :---: | :---: | :---: | :---: |
+| <img src="https://github.com/seoki180.png" width="120"> | <img src="https://github.com/hyeok2044.png" width="120"> | <img src="https://github.com/hwhyeons.png" width="120"> | <img src="https://github.com/dlsnfl0615.png" width="120"> |
+
 
 <sub>Softeer Bootcamp 8th · WEB Team 3 · 이 위키는 팀 노션에서 동기화됩니다 📄</sub>
