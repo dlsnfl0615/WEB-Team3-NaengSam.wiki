@@ -2,9 +2,9 @@
 
 
 <div align="center">
-<img width="100%" height="100%" alt="Design-1" src="https://github.com/user-attachments/assets/d294787d-46b1-4ce0-86ac-54a69ae7c7b4" />
+<img width="100%" height="100%" alt="Design-1" src="_images/Home-hero.png" />
 
-# 쉼부름 
+# 쉼, 부름 
 
 **근거리 서류 · 샘플 · 비품을 오가는 사람의 손으로 전하는 P2P 배송 플랫폼**
 
