@@ -49,5 +49,8 @@
 | :---: | :---: | :---: | :---: |
 | <img src="https://github.com/seoki180.png" width="120"> | <img src="https://github.com/hyeok2044.png" width="120"> | <img src="https://github.com/hwhyeons.png" width="120"> | <img src="https://github.com/dlsnfl0615.png" width="120"> |
 
+## 🏠 구조
+
+<img width="663" height="596" alt="image" src="https://github.com/user-attachments/assets/61c8d980-8507-4d94-9a56-eb6ff01d6614" />
 
 <sub>Softeer Bootcamp 8th · WEB Team 3 · 이 위키는 팀 노션에서 동기화됩니다 📄</sub>
