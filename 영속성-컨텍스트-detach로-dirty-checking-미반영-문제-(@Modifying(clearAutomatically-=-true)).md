@@ -87,6 +87,44 @@ Hibernate가 커밋 시점에 UPDATE를 내주는 것은 오직 **그 순간 man
 
 이전 픽업 흐름은 `validateScope`(읽기 전용) + `isFileUploaded`만 호출했고 `consume()`은 부르지 않았다. 리팩터로 `checkUpload()`가 `consume()`(= `markConsumedIfIssued`, `clearAutomatically = true`)를 흐름에 포함시키면서, 트랜잭션 중간에 `clear()`가 처음으로 끼어들어 버그가 표면화됐다. `clearAutomatically`는 upload 도메인 단독으로 보면 올바른 방어였지만, **다른 도메인의 트랜잭션 안에 끼어들면 그 도메인의 dirty 엔티티까지 날려버리는 "새는 추상화(leaky abstraction)"** 가 됐다.
 
+
+### 5. 애초에 `markConsumedIfIssued`는 왜 조건부 UPDATE로 짰는가
+
+`markConsumedIfIssued`는 전형적인 **조건부 UPDATE** 패턴이다.
+
+```sql
+UPDATE UploadSession s
+SET s.status = CONSUMED, s.consumedDtm = CURRENT_TIMESTAMP
+WHERE s.s3Key = :s3Key AND s.status = ISSUED
+```
+
+- `WHERE`절에 `status = ISSUED` 조건을 걸어서 **"ISSUED 상태 확인"과 "CONSUMED로 전환"을 한 쿼리로 묶었다.** 조회 → 검증 → 수정을 애플리케이션 레벨에서 나눠서 하지 않고, DB에 원자적으로 위임한 것.
+- `consume()`이 하는 일은 "이 key가 아직 안 쓰였으면 소비 처리하고, 이미 쓰였으면 실패로 본다"는 **단순한 상태 검증+전이**이지, 여러 필드를 조합한 복잡한 비즈니스 판단이 아니다. 그리고 같은 key로 동시에 여러 요청이 들어올 수 있는 **동시성/멱등성 문제**라, 낙관적 락(버전 체크 후 재시도)보다 조건부 UPDATE가 더 단순하고 성능도 좋다.
+- 반환된 rows 수(1이면 성공, 0이면 실패)만으로 즉시 판단하고, 실패했을 때만 `findByKey`로 "존재는 하는지"만 추가 확인한다.
+
+### 6. 그래서 `clearAutomatically = true`가 붙었던 이유
+
+`@Modifying` JPQL 벌크 쿼리는 영속성 컨텍스트를 거치지 않고 DB에 SQL을 직접 날린다. 그러면 벌크 쿼리 이전에 이미 로딩돼 있던 엔티티(여기서는 `UploadSession`)는 DB와 어긋난 stale 값을 그대로 들고 있게 된다. `clearAutomatically = true`는 이 stale read를 막으려는 방어 옵션이고, 그래서 `@Modifying` 벌크 쿼리에는 관용구처럼 따라붙는다. 즉 이 코드에서 `clearAutomatically`가 붙은 이유는 **"조건부 UPDATE를 써서" 발생한 부작용(벌크 업데이트라 영속성 컨텍스트를 우회함)을 막기 위한 조치**였다.
+
+### 7. 그런데 왜 지금은 지워도 문제없이 작동하는가
+
+핵심은 "영속성 컨텍스트가 연결돼 있지 않아서"가 아니라, **`consume()`의 실제 흐름에서 벌크 업데이트 이후 `UploadSession`을 컨텍스트에서 다시 읽어와 신뢰해야 하는 코드 경로가 애초에 없다는 것**이다.
+
+```java
+public boolean consume(String key) {
+    if (uploadSessionRepository.markConsumedIfIssued(key) == 1) {
+        return true;                 // 성공: UploadSession을 다시 조회하지 않고 바로 반환
+    }
+    findByKey(key);                  // 실패: "존재하는지"만 확인, status값을 근거로 뭔가 판단하지 않음
+    return false;
+}
+```
+
+- 성공 경로(`rows == 1`): 벌크 UPDATE의 반환값만으로 판단이 끝나고, `UploadSession` 엔티티를 다시 읽어서 뭔가를 검사하지 않는다.
+- 실패 경로(`rows == 0`): `findByKey`는 "그 key가 DB에 존재하긴 하는지"를 확인하는 용도이지, 그 엔티티의 `status` 필드가 최신인지 아닌지에 의존해서 로직을 분기하지 않는다.
+
+즉 `clearAutomatically`가 막아주려던 위험(=벌크 업데이트 뒤 stale한 `UploadSession`을 다시 읽어서 잘못 판단하는 것)이, 이 호출부에서는 **애초에 실현될 수 없는 위험**이었다. 영속성 컨텍스트 자체는 여전히 살아있고 `delivery` 같은 다른 엔티티도 계속 managed 상태로 남아있다(오히려 그게 우리가 원하는 상태). 다만 `UploadSession` 쪽에서 그 컨텍스트를 "다시 신뢰해서 읽는" 지점이 없었을 뿐이다.
+
 ## 교훈 / 예방책
 
 - **`@Modifying(clearAutomatically = true)`는 "전체" 영속성 컨텍스트를 비운다.** 그 쿼리가 다른 도메인의 트랜잭션 안에서 호출될 수 있다면, 그쪽에서 아직 flush되지 않은/이후에 수정될 managed 엔티티를 조용히 detach시킬 수 있다.
