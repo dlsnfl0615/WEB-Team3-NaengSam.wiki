@@ -27,7 +27,7 @@
 - [[8/7 · 매칭 확정 후 Delivery가 생성되지 않는 고아 Order 문제|매칭 확정 후 Delivery가 생성되지 않는 고아 Order 문제]]
 - [[8/8 · 영속성 컨텍스트 detach로 dirty checking 미반영 문제 (@Modifying(clearAutomatically = true))|영속성 컨텍스트 detach로 dirty checking 미반영 문제 (@Modifying(clearAutomatically = true))]]
 - [[드리미 위치 기준 주변 콜 리스트 조회]]
-- [[매칭 확정 후 Delivery 생성 실패로 Orders가 `IN_PROGRESS`에 고착되는 문제]]
+- [[매칭 확정 후 Delivery 생성 실패로 Orders가 IN_PROGRESS에 고착되는 문제|https://github.com/softeerbootcamp-8th/WEB-Team3-NaengSam/wiki/매칭-확정-후-Delivery-생성-실패로-Orders가-%60IN_PROGRESS%60에-고착되는-문제]]
 
 **🗓️ 데일리 스크럼**
 
