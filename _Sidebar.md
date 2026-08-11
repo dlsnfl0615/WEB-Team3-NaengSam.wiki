@@ -20,13 +20,13 @@
 
 - [[세션 vs 토큰|세션(Sessions)-VS-토큰(Token)]]
 - [[매칭 시스템 설계|매칭_시스템_설계]]
+- [[세션 및 다중 탭 처리 정책|세션 및 다중 탭 처리 정책]]
 
 **🔧 트러블슈팅**
 - [[ UploadSession - 옛 키 재사용 공격 방어 설계|UploadSession ‐ 옛 키 재사용 공격 방어 설계]]
 - [[8/6 · EC2 SSH 접속 불가|8_6_배포중_장애]]
 - [[8/7 · 매칭 확정 후 Delivery가 생성되지 않는 고아 Order 문제|매칭 확정 후 Delivery가 생성되지 않는 고아 Order 문제]]
 - [[8/8 · 영속성 컨텍스트 detach로 dirty checking 미반영 문제 (@Modifying(clearAutomatically = true))|영속성 컨텍스트 detach로 dirty checking 미반영 문제 (@Modifying(clearAutomatically = true))]]
-- [[드리미 위치 기준 주변 콜 리스트 조회]]
 - [[매칭 확정 후 Delivery 생성 실패로 Orders가 IN_PROGRESS에 고착되는 문제|https://github.com/softeerbootcamp-8th/WEB-Team3-NaengSam/wiki/매칭-확정-후-Delivery-생성-실패로-Orders가-%60IN_PROGRESS%60에-고착되는-문제]]
 
 **🗓️ 데일리 스크럼**
