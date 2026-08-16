@@ -80,11 +80,7 @@ kakao:route:37.4979:127.027:37.5013:127.1027
 `ORDERS.route_path`에는 카카오 경로의 좌표를 다음 형태의 JSON 문자열로 저장한다.
 
 ```json
-[
-  {"latitude": 35.11003021, "longitude": 128.84536622},
-  {"latitude": 35.10838772, "longitude": 128.8448433},
-  {"latitude": 35.10826024, "longitude": 128.84478345}
-]
+[{"latitude":35.11003021,"longitude":128.84536622},{"latitude":35.10838772,"longitude":128.8448433},{"latitude":35.10826024,"longitude":128.84478345},{"latitude":35.10719349,"longitude":128.84443576},{"latitude":35.10668508,"longitude":128.84426273},{"latitude":35.10668508,"longitude":128.84426273},{"latitude":35.10687194,"longitude":128.84376395},{"latitude":35.10696751,"longitude":128.84329947},{"latitude":35.10696751,"longitude":128.84329947},{"latitude":35.10677116,"longitude":128.84325459},{"latitude":35.10677116,"longitude":128.84325459},{"latitude":35.10679596,"longitude":128.84313442},{"latitude":35.10687626,"longitude":128.84292849},{"latitude":35.10708272,"longitude":128.84226929},{"latitude":35.10708272,"longitude":128.84226929},{"latitude":35.10722074,"longitude":128.84200243},{"latitude":35.10722074,"longitude":128.84200243},{"latitude":35.10723094,"longitude":128.8419827},{"latitude":35.1076259,"longitude":128.84225781},{"latitude":35.10818861,"longitude":128.84254439},{"latitude":35.1102447,"longitude":128.84348021},{"latitude":35.1106148,"longitude":128.84362672},{"latitude":35.11132932,"longitude":128.84386965},{"latitude":35.11186284,"longitude":128.84402288},{"latitude":35.11284763,"longitude":128.84423729},{"latitude":35.11535298,"longitude":128.84473485},{"latitude":35.11611001,"longitude":128.84493057},{"latitude":35.11649185,"longitude":128.84505632},{"latitude":35.11683858,"longitude":128.84519999},{"latitude":35.11735573,"longitude":128.84545486},{"latitude":35.11775249,"longitude":128.84568918},{"latitude":35.11773282,"longitude":128.84576004},{"latitude":35.11776551,"longitude":128.84578468},{"latitude":35.11778184,"longitude":128.84584574},{"latitude":35.11768247,"longitude":128.84597759},{"latitude":35.11765148,"longitude":128.84599891},{"latitude":35.11758849,"longitude":128.84600558},{"latitude":35.11753785,"longitude":128.8459641},{"latitude":35.11746659,"longitude":128.84581433},{"latitude":35.11739392,"longitude":128.84574078},{"latitude":35.11732276,"longitude":128.84569646},{"latitude":35.11720181,"longitude":128.84564528}]
 ```
 
 확인한 실제 예시는 다음과 같다.
