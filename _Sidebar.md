@@ -31,6 +31,7 @@
 - [[매칭 확정 후 Delivery 생성 실패로 Orders가 IN_PROGRESS에 고착되는 문제|https://github.com/softeerbootcamp-8th/WEB-Team3-NaengSam/wiki/매칭-확정-후-Delivery-생성-실패로-Orders가-%60IN_PROGRESS%60에-고착되는-문제]]
 - [[매칭이 성공하지 않았음에도 Orders 테이블에 PENDING으로 상태 변경하는 문제]]
 - [[부르미 확인 타임아웃 시 주문 DB·매칭 메모리 불일치]]
+- [[주변 콜 조회 수동 N+1 개선]]
 
 **🗓️ 데일리 스크럼**
 
