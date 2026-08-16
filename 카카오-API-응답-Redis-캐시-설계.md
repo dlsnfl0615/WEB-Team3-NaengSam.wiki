@@ -121,30 +121,6 @@ kakao:route:37.4979:127.027:37.5013:127.1027
 
 경로 정보는 도로·보행로 상황에 따라 바뀔 수도 있어 주소 좌표처럼 장기간 유지하기에도 적합하지 않다.
 
-## 메모리 크기 확인
-
-`ORDERS.route_path`가 `NULL`이 아닌 행의 payload 크기는 MySQL `OCTET_LENGTH()`로 집계한다.
-
-```sql
-SELECT
-    COUNT(*) AS row_count,
-    ROUND(MIN(OCTET_LENGTH(route_path)) / 1024, 2) AS min_kb,
-    ROUND(AVG(OCTET_LENGTH(route_path)) / 1024, 2) AS avg_kb,
-    ROUND(MAX(OCTET_LENGTH(route_path)) / 1024, 2) AS max_kb,
-    ROUND(SUM(OCTET_LENGTH(route_path)) / 1024 / 1024, 2) AS total_mb
-FROM ORDERS
-WHERE route_path IS NOT NULL;
-```
-
-이 결과는 문자열 payload 크기다. InnoDB 행 헤더, `TEXT` 포인터, 페이지 여유 공간 등 물리 저장 오버헤드는 포함하지 않는다. Redis 용량을 추정할 때도 전체 `Route` JSON과 Redis 키·객체 오버헤드가 추가된다는 점을 고려해야 한다.
-
-Redis에 저장된 실제 값은 다음 명령으로 확인한다.
-
-```bash
-redis-cli --scan --pattern 'kakao:route:*' | wc -l
-redis-cli MEMORY USAGE kakao:route:37.4979:127.027:37.5013:127.1027
-redis-cli INFO memory | grep used_memory_human
-```
 
 ## 설정과 킬 스위치
 
