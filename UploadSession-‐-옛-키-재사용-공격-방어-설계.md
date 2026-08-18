@@ -29,7 +29,7 @@
 
 ### 3.1 엔티티 — 발급 맥락 기록
 
-`UploadSession` 은 프리사인드 URL 1회 발급을 나타낸다.
+`UploadSession` 은 Presigned URL 1회 발급을 나타낸다.
 
 ```java
 public static UploadSession create(UploadPurpose purpose, UUID boormiId, UUID resourceId, String s3Key) {
@@ -126,6 +126,5 @@ private boolean hasPickupPhoto(UUID orderId, UUID dreamiId, String photoKey) {
 
 ## 5. 남아있는 한계 (참고)
 
-- **같은 목적·같은 주문 내 replay 는 아직 막히지 않는다.** 픽업/배달 검증 경로는 `validateScope` + `isFileUploaded` 만 하고 `consume()`(1회 소비 처리)을 호출하지 않아, 세션이 계속 `ISSUED` 로 남는다. 같은 `dreamiId` + `orderId` + `PICKUP_CERTIFICATION_IMAGE` 로 과거에 발급돼 S3에 남아있는 옛 키를 다시 제출하면 통과할 수 있다. (교차-주문/교차-유저 재사용은 여전히 막힘 → 위험도는 낮음)
 - 민증 경로(`checkUpload`)는 `consume()` 까지 수행해 1회용 신호를 제공하지만, 이미 소비된 키를 다시 제출해도 예외를 던지지는 않는다(`false` 반환 후 통과).
 - 업로드 파일 크기 제한, 업로드 후 콘텐츠/악성코드 스캔은 아직 TODO.
