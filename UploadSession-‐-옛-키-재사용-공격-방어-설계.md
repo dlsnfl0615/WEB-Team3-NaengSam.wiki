@@ -169,8 +169,6 @@ sequenceDiagram
 
 ## 5. 정상적으로 업로드가 통과되는 경우
 
-지금까지는 공격 시나리오와 그걸 막는 방어 흐름만 다뤘습니다. 실제로 드리미가 픽업 완료 사진을 올바르게 제출하는 정상 흐름은 이렇게 진행됩니다.
-
 1. 드리미가 픽업 완료 사진을 올리기 위해 `PICKUP_CERTIFICATION_IMAGE` 목적, 자신의 `dreamiId`, 해당 주문의 `orderId`(resourceId)로 presigned URL을 발급받습니다. 서버는 이 맥락을 `UploadSession`에 `purpose = PICKUP_CERTIFICATION_IMAGE`, `boormiId = dreamiId`, `resourceId = orderId`, `status = ISSUED`로 저장하고 key(예: `ghi`)를 돌려줍니다.
 2. 드리미는 발급받은 URL로 `ghi` 키에 실제 픽업 완료 사진을 업로드합니다.
 3. 픽업 완료를 요청할 때, 방금 발급받은 `ghi` 키를 그대로 제출합니다.
