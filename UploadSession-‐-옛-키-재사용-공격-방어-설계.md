@@ -8,6 +8,30 @@ Presigned URL 기반 업로드에서, 업로드 완료를 검증하는 API가 "�
 3. 공격자는 `def`에는 아무것도 올리지 않고, 픽업 완료 검증 요청의 key 파라미터에 `def` 대신 옛 키 `abc`를 실어 보냅니다.
 4. 검증 API는 이 key가 이 픽업 건을 위해 발급된 것인지 확인하지 않으므로, "S3의 `abc`에 파일이 있으니 업로드 완료"라고 판단합니다 → **픽업이 위조로 통과**됩니다.
 
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Attacker as 공격자
+    participant Server as 서버
+    participant S3 as S3
+
+    Note over Attacker, S3: 과거 — 민증 사진 업로드
+    Attacker->>Server: presigned URL 발급 요청 (민증 사진)
+    Server-->>Attacker: key = abc
+    Attacker->>S3: PUT abc (민증 사진 업로드)
+
+    Note over Attacker, S3: 이후 — 픽업 완료 사진용 새 key 발급
+    Attacker->>Server: presigned URL 발급 요청 (픽업 완료 사진)
+    Server-->>Attacker: key = def
+    Note over Attacker: def에는 아무것도 올리지 않음
+
+    Note over Attacker, S3: 픽업 완료 검증 요청 — def 대신 옛 key abc 제출
+    Attacker->>Server: 픽업 완료 검증(key = abc)
+    Server->>S3: abc 존재 확인 (HeadObject)
+    S3-->>Server: 존재함
+    Server-->>Attacker: 업로드 완료로 판단 (픽업 위조 통과)
+```
+
 즉, **"파일 존재 여부"만으로 검증하면 아무 목적의 옛 키나 갖다 붙여 다른 검증을 통과**시킬 수 있습니다.
 이를 막기 위해 `UploadSession`을 도입했습니다.
 
@@ -113,6 +137,25 @@ private boolean hasPickupPhoto(UUID orderId, UUID dreamiId, String photoKey) {
 2. 픽업 검증은 `matches(PICKUP_CERTIFICATION_IMAGE, dreamiId, orderId)` 를 요구합니다.
 3. `purpose` 비교에서 `DREAMI_ID_CARD != PICKUP_CERTIFICATION_IMAGE` → **`matches` false**.
 4. `KEY_OWNER_MISMATCH` 예외로 즉시 거부합니다. `isFileUploaded(abc)`(S3 존재 확인)까지 **도달조차 못합니다.**
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Attacker as 공격자
+    participant Server as 서버
+    participant DB as UploadSession(DB)
+    participant S3 as S3
+
+    Attacker->>Server: 픽업 완료 검증(key = abc)
+    Server->>DB: abc 세션 조회
+    DB-->>Server: purpose = DREAMI_ID_CARD, resourceId = null
+
+    Note over Server: matches(PICKUP_CERTIFICATION_IMAGE, dreamiId, orderId) 요구
+    Note over Server: DREAMI_ID_CARD ≠ PICKUP_CERTIFICATION_IMAGE → false
+
+    Server-->>Attacker: KEY_OWNER_MISMATCH(403) 즉시 거부
+    Note over Server, S3: isFileUploaded(abc) 호출 자체가 일어나지 않음
+```
 
 즉 "S3에 파일이 있으니 통과"라는 판단이 원천적으로 일어나지 않습니다.
 목적뿐 아니라 `boormiId`(본인 키인가)·`resourceId`(이 주문 키인가)까지 함께 검사하므로,
