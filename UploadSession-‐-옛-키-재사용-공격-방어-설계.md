@@ -1,12 +1,12 @@
 
 ## 1. 막으려는 공격 시나리오
 
-프리사인드 URL 기반 업로드에서, "S3에 파일이 존재하는가"만으로 검증하면 다음 공격이 성립한다.
+Presigned URL 기반 업로드에서, 업로드 완료를 검증하는 API가 "클라이언트가 보낸 key에 대해 S3에 파일이 존재하는가"만으로 판단한다고 가정하자. 이 key가 애초에 이 요청을 위해 발급된 것인지는 따지지 않고, 클라이언트가 제출한 값을 그대로 믿고 S3에 물어보는 것이다.
 
 1. 공격자가 과거에 `abc` 키로 **민증 사진**을 업로드해 둔다. (S3에 `abc` 객체 존재)
 2. 이후 서버가 **픽업 완료 사진**을 받기 위해 새 업로드 키 `def`를 발급한다.
-3. 공격자는 `def`에는 아무것도 올리지 않고, 기존 `abc` 키로 **픽업 완료 검증**을 요청한다.
-4. 서버가 "S3의 `abc`에 이미 파일이 있으니 업로드 완료"라고 판단하면 → **픽업이 위조로 통과**된다.
+3. 공격자는 `def`에는 아무것도 올리지 않고, 픽업 완료 검증 요청의 key 파라미터에 `def` 대신 옛 키 `abc`를 실어 보낸다.
+4. 검증 API는 이 key가 이 픽업 건을 위해 발급된 것인지 확인하지 않으므로, "S3의 `abc`에 파일이 있으니 업로드 완료"라고 판단 → **픽업이 위조로 통과**된다.
 
 즉, **"파일 존재 여부"만으로 검증하면 아무 목적의 옛 키나 갖다 붙여 다른 검증을 통과**시킬 수 있다.
 이를 막기 위해 `UploadSession`을 도입했다.
@@ -92,16 +92,6 @@ public void validateScope(UploadPurpose purpose, UUID boormiId, UUID resourceId,
     if (!findByKey(key).matches(purpose, boormiId, resourceId)) {
         throw new BusinessException(UploadErrorCode.KEY_OWNER_MISMATCH);
     }
-}
-```
-
-픽업 완료 검증 경로:
-
-```java
-// DeliveryService
-private boolean hasPickupPhoto(UUID orderId, UUID dreamiId, String photoKey) {
-    uploadSessionService.validateScope(UploadPurpose.PICKUP_CERTIFICATION_IMAGE, dreamiId, orderId, photoKey);
-    return s3PresignService.isFileUploaded(photoKey);
 }
 ```
 
