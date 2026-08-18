@@ -45,7 +45,7 @@
 
 ## 최종 구현과 논의안의 차이
 
-실제 구현(`UploadSessionService`, `S3Uploader`)은 Presigned URL 자체는 결론대로 채택했지만, 위에서 검토됐던 "staging 키 → final 경로로 물리적 복사" 단계는 들어가지 않았다(코드에 `copyObject`·staging 관련 로직은 없다). 대신:
+실제 구현(`UploadSessionService`, `S3Uploader`)은 Presigned URL 자체는 결론대로 채택했지만, 위에서 검토됐던 "staging 키 → final 경로로 물리적 복사" 단계는 들어가지 않았다. 대신:
 
 - 발급 시점에 `UploadSession` row에 `purpose`/`boormiId`/`resourceId`를 함께 저장해두고,
 - 검증 시점(`checkUpload`)에 이 세 값이 요청 컨텍스트와 일치하는지 먼저 확인한 뒤, `HeadObject`로 실제 업로드 여부를 확인하고, 조건부 UPDATE로 그 key를 한 번만 소비 처리한다.
