@@ -16,6 +16,7 @@
 
 - [[깃 컨벤션]]
 
+[**📋 기획안**](https://app.notion.com/p/3a119935b8ae8026949bccdf567f6850?source=copy_link)
 
 **🧠 기술 결정 기록 (ADR)**
 
