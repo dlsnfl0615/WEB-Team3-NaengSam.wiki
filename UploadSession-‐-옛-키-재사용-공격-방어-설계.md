@@ -123,8 +123,3 @@ private boolean hasPickupPhoto(UUID orderId, UUID dreamiId, String photoKey) {
 | 민증 키 → 픽업 검증 | `purpose` 불일치 |
 | 남의 키 → 내 검증 | `boormiId` 불일치 |
 | 다른 주문 픽업 키 → 이 주문 픽업 검증 | `resourceId` 불일치 |
-
-## 5. 남아있는 한계 (참고)
-
-- 민증 경로(`checkUpload`)는 `consume()` 까지 수행해 1회용 신호를 제공하지만, 이미 소비된 키를 다시 제출해도 예외를 던지지는 않습니다(`false` 반환 후 통과).
-- 업로드 파일 크기 제한, 업로드 후 콘텐츠/악성코드 스캔은 아직 TODO입니다.
