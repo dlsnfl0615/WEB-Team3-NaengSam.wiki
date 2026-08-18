@@ -166,3 +166,40 @@ sequenceDiagram
 | 민증 키 → 픽업 검증 | `purpose` 불일치 |
 | 남의 키 → 내 검증 | `boormiId` 불일치 |
 | 다른 주문 픽업 키 → 이 주문 픽업 검증 | `resourceId` 불일치 |
+
+## 5. 정상적으로 업로드가 통과되는 경우
+
+지금까지는 공격 시나리오와 그걸 막는 방어 흐름만 다뤘습니다. 실제로 드리미가 픽업 완료 사진을 올바르게 제출하는 정상 흐름은 이렇게 진행됩니다.
+
+1. 드리미가 픽업 완료 사진을 올리기 위해 `PICKUP_CERTIFICATION_IMAGE` 목적, 자신의 `dreamiId`, 해당 주문의 `orderId`(resourceId)로 presigned URL을 발급받습니다. 서버는 이 맥락을 `UploadSession`에 `purpose = PICKUP_CERTIFICATION_IMAGE`, `boormiId = dreamiId`, `resourceId = orderId`, `status = ISSUED`로 저장하고 key(예: `ghi`)를 돌려줍니다.
+2. 드리미는 발급받은 URL로 `ghi` 키에 실제 픽업 완료 사진을 업로드합니다.
+3. 픽업 완료를 요청할 때, 방금 발급받은 `ghi` 키를 그대로 제출합니다.
+4. 서버는 `ghi` 세션을 조회해 `matches(PICKUP_CERTIFICATION_IMAGE, dreamiId, orderId)`를 확인합니다 — 발급 시점에 저장해둔 값과 지금 요청의 값이 전부 일치하므로 `matches`가 true를 반환합니다.
+5. 이제 `isFileUploaded(ghi)`로 S3에 실제 파일이 존재하는지 확인하고, 존재하면 픽업 완료 처리를 진행합니다.
+
+즉 정상 흐름과 공격 시나리오의 차이는 "제출한 key가 이 요청을 위해 발급된 바로 그 key인가"뿐입니다. 정상 흐름에서는 발급받은 key를 그대로 쓰기 때문에 `matches` 검사를 항상 통과하고, 그다음 S3 존재 확인으로 자연스럽게 이어집니다.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Dreami as 드리미
+    participant Server as 서버
+    participant DB as UploadSession(DB)
+    participant S3 as S3
+
+    Dreami->>Server: presigned URL 발급 요청 (픽업 완료 사진, orderId)
+    Server->>DB: UploadSession 저장 (purpose=PICKUP_CERTIFICATION_IMAGE, boormiId=dreamiId, resourceId=orderId, key=ghi)
+    Server-->>Dreami: key = ghi, presigned URL
+
+    Dreami->>S3: PUT ghi (픽업 완료 사진 업로드)
+
+    Dreami->>Server: 픽업 완료 요청(key = ghi)
+    Server->>DB: ghi 세션 조회
+    DB-->>Server: purpose=PICKUP_CERTIFICATION_IMAGE, boormiId=dreamiId, resourceId=orderId
+
+    Note over Server: matches(PICKUP_CERTIFICATION_IMAGE, dreamiId, orderId) → true
+
+    Server->>S3: ghi 존재 확인 (HeadObject)
+    S3-->>Server: 존재함
+    Server-->>Dreami: 픽업 완료 처리
+```
