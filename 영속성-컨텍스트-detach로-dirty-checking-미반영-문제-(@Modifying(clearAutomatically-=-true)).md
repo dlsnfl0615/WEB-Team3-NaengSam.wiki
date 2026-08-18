@@ -1,157 +1,530 @@
-# `@Modifying(clearAutomatically = true)`가 다른 도메인 엔티티를 detach시켜 상태 변경이 유실된 사례
+## 고민 배경
 
-## 증상
+쉼,부름에서는 배달원(드리미)이 물건을 픽업하면 배달 상태를 서버 내부에서 `픽업중(PICKUP_NORMAL)`에서 `물품 배송중(DELIVERING)`으로 변경합니다.
 
-드리미가 픽업을 완료하면 배달 상태가 `PICKUP_NORMAL → DELIVERING`으로 바뀌어야 한다.
+<br>
 
-- API(`POST /api/v1/delivery/orders/{orderId}/pickup-finish`)는 **성공 응답**을 내려주고, 응답 DTO의 상태도 `DELIVERING`으로 보인다.
-- 그런데 **DB의 `delivery.delivery_cd`는 계속 `PICKUP_NORMAL`로 남아있다.**
-- 즉 "성공한 것처럼 보이는데 DB만 안 바뀌는" 조용한 데이터 유실.
+정상적인 흐름이라면 다음과 같습니다.
 
-동일 구조인 배달 완료(`markDelivered()`, → `DELIVERED`)에서도 같은 문제가 발생한다.
-
-## 관련 코드
-
-### 배달 상태 전이 (`DeliveryService`)
-
-```java
-// transition(): 상태 전이 로직에 delivery 를 넘기기 전에 이미 조회(=영속 상태로 로딩)한다
-private DeliveryStatusResponseDto transition(UUID orderId, Function<Delivery, String> logic) {
-    Delivery delivery = deliveryRepository.findByOrderId(orderId)   // ← 여기서 delivery 가 managed 상태가 됨
-            .orElseThrow(() -> new BusinessException(DeliveryErrorCode.DELIVERY_NOT_FOUND));
-    String message = logic.apply(delivery);
-    return DeliveryStatusResponseDto.from(delivery, message);
-}
-
-// doPickupFinishByDreami(): 위 transition 이 넘겨준 (이미 managed 인) delivery 를 받는다
-uploadSessionService.checkUpload(UploadPurpose.PICKUP_CERTIFICATION_IMAGE, dreamiId, delivery.getOrderId(), photoKey);
-delivery.markDelivering();   // ← 상태 변경을 dirty checking 에 의존
-pickupCertificationRepository.save(...);
+```
+배달원(드리미)이 픽업 완료
+        ↓
+픽업 인증 사진 확인
+        ↓
+배달 상태를 물품 배송중(DELIVERING)으로 변경
+        ↓
+DB에도 변경된 상태 저장
 ```
 
-### 업로드 세션 소비 (`UploadSessionService` → `UploadSessionRepository`)
+그런데 실제로는 이상한 문제가 발생했습니다.
+
+<br>
+
+**픽업 완료 요청**을 보내면 서버는 **성공 응답**을 반환했고,
+응답에 포함된 배달 상태 역시 `물품 배송중(DELIVERING)`으로 정상적으로 표시됐습니다.
+
+<br>
+
+하지만 계속 픽업 인증 사진을 업로드하고 픽업 완료 요청을 했음에도 진행할 수 없다는 문구만 나오고
+다음 단계로 넘어가지지 않았습니다.
+
+그래서 DB를 직접 확인해보니, 배달 상태는 여전히 `픽업중(PICKUP_NORMAL)`이었습니다.
+
+```
+API 응답    : 물품 배송중(DELIVERING)
+DB 실제 상태 : 픽업중(PICKUP_NORMAL)
+```
+
+즉, 애플리케이션 안에서는 상태가 변경된 것처럼 보이지만 **실제 DB**에는 변경 내용이 저장되지 않는 문제였습니다.
+
+<br>
+
+같은 방식으로 구현된 배달 완료 처리에서도, 사용자는 전달이 완료 되었다고 알림이 오지만
+정작 `전달완료(DELIVERED)` 상태가 DB에 저장되지 않는 동일한 문제가 발생했습니다
+
+---
+
+## 문제 발생 이유
+
+### 1. 배달 상태는 별도의 저장 코드 없이 변경하고 있었습니다
+
+쉼,부름에서는 먼저 DB에서 배달 정보를 조회한 뒤, 조회한 객체의 상태를 변경합니다.
+
+흐름을 단순화하면 다음과 같습니다.
+
+```
+DB에서 배달 정보 조회
+        ↓
+배달 객체의 상태 변경
+        ↓
+트랜잭션 종료
+        ↓
+JPA가 변경 사실을 확인하고 자동으로 UPDATE 실행 (Dirty Check)
+```
+
+여기에서는 상태를 변경한 뒤 별도로 `save()`를 호출하지 않습니다.
+대신 JPA의 변경 감지 기능을 이용하고 있습니다 (@Transactional + Dirty Check)
+
+이를 간단하게 Java 수도코드로 표현하면 아래와 같습니다.
 
 ```java
-// checkUpload() 안에서 호출되는 consume()
-public boolean consume(String key) {
-    if (uploadSessionRepository.markConsumedIfIssued(key) == 1) {
-        return true;
-    }
-    findByKey(key);
-    return false;
+class OrderService {
+
+    @Transactional // 1. 트랜잭션 시작 & 영속성 컨텍스트 활성화
+    function updateOrderStatus(orderId, newStatus) {
+        // 2. 조회: 엔티티를 영속성 컨텍스트(1차 캐시)에 로드 + 최초 상태 '스냅샷' 기록
+        Order order = orderRepository.findById(orderId);
+
+        // 3. 엔티티 상태 변경 (메모리 상의 자바 객체 필드만 수정)
+        order.changeStatus(newStatus);
+
+        // 별도의 orderRepository.save(order) 호출 생략!
+    } 
 }
 ```
 
+<br>
+
+JPA가 관리하고 있는 객체의 값이 변경되면 트랜잭션이 끝날 때 변경된 값을 확인한 뒤 필요한 `UPDATE` 쿼리를 실행합니다.
+
+<br>
+
+예를 들어 DB에서 다음과 같은 배달 정보를 조회했다고 하겠습니다.
+
+```
+delivery
+status = 픽업중(PICKUP_NORMAL)
+```
+
+이 객체가 JPA의 관리 대상인 상태에서 값을 다음과 같이 변경하면,
+
+```
+status = 물품 배송중(DELIVERING)
+```
+
+트랜잭션 종료 시 JPA가 변경 사실을 발견해 DB에도 `물품 배송중(DELIVERING)` 상태를 저장합니다.
+
+문제는 **픽업 인증 사진을 확인하는 과정**에서 이 배달 객체가 JPA의 관리 대상에서 빠져버리고 있었다는 점이었습니다.
+
+> 처음 구현 단계에서는 문제가 없었지만, 픽업 인증 사진 처리 과정을 수정하고나서 이 문제가 발생했습니다
+> 
+
+<br>
+
+---
+
+### 2. 픽업 인증 사진을 확인하면서 업로드 세션을 소비합니다
+
+(업로드 세션에 대한 내용은 [링크](https://github.com/softeerbootcamp-8th/WEB-Team3-NaengSam/wiki/UploadSession-%E2%80%90-%EC%98%9B-%ED%82%A4-%EC%9E%AC%EC%82%AC%EC%9A%A9-%EA%B3%B5%EA%B2%A9-%EB%B0%A9%EC%96%B4-%EC%84%A4%EA%B3%84)를 참고해주세요)
+
+배달원(드리미)이 픽업을 완료하려면 먼저 픽업 인증 사진이 정상적으로 업로드됐는지 확인해야 합니다.
+
+인증 사진은 한 번 사용한 뒤 다시 사용할 수 없도록 업로드 세션의 상태를 다음과 같이 변경합니다.
+
+```
+ISSUED → CONSUMED
+```
+
+이때 쉼,부름에서는 먼저 업로드 세션을 조회하고 수정하는 방식이 아니라,
+JPQL을 이용해서 다음과 같은 조건부 UPDATE를 사용하고 있었습니다.
+
 ```java
-// 문제의 지점
-@Modifying(clearAutomatically = true)   // ★
+@Modifying
 @Query("""
         UPDATE UploadSession s
-        SET s.status = ...CONSUMED, s.consumedDtm = CURRENT_TIMESTAMP
-        WHERE s.s3Key = :s3Key AND s.status = ...ISSUED
+        SET s.status = com.naengsam.quick.domain.upload.entity.UploadSessionCd.CONSUMED,
+            s.consumedDtm = CURRENT_TIMESTAMP
+        WHERE s.s3Key = :s3Key
+          AND s.status = com.naengsam.quick.domain.upload.entity.UploadSessionCd.ISSUED
         """)
 int markConsumedIfIssued(@Param("s3Key") String s3Key);
 ```
 
-## 근본 원인 — 영속성 컨텍스트가 통째로 clear되며 `delivery`가 detach됨
+이 방식은 현재 상태가 `ISSUED`인 경우에만 `CONSUMED`로 변경합니다.
 
-### 1. `@Modifying` 벌크 쿼리와 `clearAutomatically`
+<br>
 
-`@Modifying`으로 실행하는 JPQL 벌크 UPDATE/DELETE는 **영속성 컨텍스트(1차 캐시)를 우회해 DB에 직접 SQL을 날린다.** 그래서 벌크 업데이트 이전에 이미 로딩돼 있던 엔티티는 DB와 어긋난 **낡은(stale) 값**을 그대로 들고 있게 된다.
-
-`clearAutomatically = true`는 이 문제를 막으려는 방어적 옵션으로, 벌크 업데이트 직후 **영속성 컨텍스트 전체를 `clear()`** 한다. 이후 조회가 DB를 다시 읽어 최신값을 보게 하기 위함이며, 벌크 `@Modifying` 쿼리에 관용구처럼 붙는다.
-
-### 2. 문제는 `clear()`가 "전체"를 비운다는 것
-
-`clear()`는 특정 엔티티만 골라 비우지 않고 **그 순간 managed 상태인 모든 엔티티를 detach**시킨다. `consume()`이 배달 트랜잭션 한복판에서 호출되면서, 같은 영속성 컨텍스트에 들어있던 `delivery`까지 함께 detach된다.
-
-### 3. detach된 객체의 setter는 추적되지 않는다
-
-시간 순서:
+따라서 다음 두 작업을 하나의 SQL로 처리할 수 있습니다.
 
 ```
-transition()      : findByOrderId → delivery = MANAGED        [컨텍스트: {delivery}]
-                          │
-doPickupFinish:           ▼
-  checkUpload()    : ...→ markConsumedIfIssued → clear()       [컨텍스트: {} 로 비워짐]
-                                                              → delivery 는 DETACHED
-  delivery.markDelivering()  : DETACHED 객체의 필드만 변경 → Hibernate가 추적 안 함
-  commit → flush   : managed 엔티티만 dirty checking → delivery 없음 → UPDATE 미발생
+아직 사용하지 않은 세션인지 확인
++
+사용한 세션으로 상태 변경
 ```
 
-Hibernate가 커밋 시점에 UPDATE를 내주는 것은 오직 **그 순간 managed 상태인 엔티티에 대한 dirty checking** 때문이다. `clear()`로 detach된 뒤에는 `delivery.markDelivering()`이 그저 자바 객체 필드값을 바꾸는 행위일 뿐이라, Hibernate가 변경 자체를 인지하지 못하고 UPDATE를 생성하지 않는다. 반면 응답 DTO는 메모리상 (detached) 객체로 만들어지므로 `DELIVERING`으로 보인다 → "성공했는데 DB만 안 바뀐" 증상.
+UPDATE 결과가 1건이면 정상적으로 소비된 것이고, 0건이면 이미 사용됐거나 존재하지 않는 세션이라고 판단할 수 있습니다.
 
-> 순서를 "checkUpload 먼저, markDelivering 나중"으로 둬도 소용없다. `delivery`가 checkUpload 이전에(=transition에서) 이미 로딩된 이상 clear에 휩쓸리기 때문이다. detach된 객체를 다시 추적시키려면 `merge()` 하거나 DB에서 **재조회**해야 하는데, 코드는 옛 객체의 setter만 부른다.
+<br>
 
-### 4. 왜 하필 지금 드러났나
+### 그러면 조건부 UPDATE를 왜 사용 했을까?
 
-이전 픽업 흐름은 `validateScope`(읽기 전용) + `isFileUploaded`만 호출했고 `consume()`은 부르지 않았다. 리팩터로 `checkUpload()`가 `consume()`(= `markConsumedIfIssued`, `clearAutomatically = true`)를 흐름에 포함시키면서, 트랜잭션 중간에 `clear()`가 처음으로 끼어들어 버그가 표면화됐다. `clearAutomatically`는 upload 도메인 단독으로 보면 올바른 방어였지만, **다른 도메인의 트랜잭션 안에 끼어들면 그 도메인의 dirty 엔티티까지 날려버리는 "새는 추상화(leaky abstraction)"** 가 됐다.
+이 방식은 같은 인증 사진을 동시에 여러 요청에서 사용하려는 상황에서도 유리합니다.
 
+예를 들어 두 요청이 거의 동시에 다음 작업을 시도한다고 하겠습니다.
 
-### 5. 애초에 `markConsumedIfIssued`는 왜 조건부 UPDATE로 짰는가
-
-`markConsumedIfIssued`는 전형적인 **조건부 UPDATE** 패턴이다.
-
-```sql
-UPDATE UploadSession s
-SET s.status = CONSUMED, s.consumedDtm = CURRENT_TIMESTAMP
-WHERE s.s3Key = :s3Key AND s.status = ISSUED
+```
+요청 A : ISSUED → CONSUMED 시도
+요청 B : ISSUED → CONSUMED 시도
 ```
 
-- `WHERE`절에 `status = ISSUED` 조건을 걸어서 **"ISSUED 상태 확인"과 "CONSUMED로 전환"을 한 쿼리로 묶었다.** 조회 → 검증 → 수정을 애플리케이션 레벨에서 나눠서 하지 않고, DB에 원자적으로 위임한 것.
-- `consume()`이 하는 일은 "이 key가 아직 안 쓰였으면 소비 처리하고, 이미 쓰였으면 실패로 본다"는 **단순한 상태 검증+전이**이지, 여러 필드를 조합한 복잡한 비즈니스 판단이 아니다. 그리고 같은 key로 동시에 여러 요청이 들어올 수 있는 **동시성/멱등성 문제**라, 낙관적 락(버전 체크 후 재시도)보다 조건부 UPDATE가 더 단순하고 성능도 좋다.
-- 반환된 rows 수(1이면 성공, 0이면 실패)만으로 즉시 판단하고, 실패했을 때만 `findByKey`로 "존재는 하는지"만 추가 확인한다.
+먼저 처리된 요청만 조건을 만족해 1건을 수정할 수 있습니다.
 
-### 6. 그래서 `clearAutomatically = true`가 붙었던 이유
+그 이후 요청은 이미 상태가 `CONSUMED`이므로 수정되는 행이 없습니다.
 
-`@Modifying` JPQL 벌크 쿼리는 영속성 컨텍스트를 거치지 않고 DB에 SQL을 직접 날린다. 그러면 벌크 쿼리 이전에 이미 로딩돼 있던 엔티티(여기서는 `UploadSession`)는 DB와 어긋난 stale 값을 그대로 들고 있게 된다. `clearAutomatically = true`는 이 stale read를 막으려는 방어 옵션이고, 그래서 `@Modifying` 벌크 쿼리에는 관용구처럼 따라붙는다. 즉 이 코드에서 `clearAutomatically`가 붙은 이유는 **"조건부 UPDATE를 써서" 발생한 부작용(벌크 업데이트라 영속성 컨텍스트를 우회함)을 막기 위한 조치**였다.
+따라서 별도의 복잡한 조회와 상태 변경 과정 없이 DB에서 원자적으로 상태를 변경할 수 있다는 장점이 있습니다.
 
-### 7. 그런데 왜 지금은 지워도 문제없이 작동하는가
+이 때문에 조건부 UPDATE 방식 자체는 그대로 유지할 필요가 있었습니다.
 
-핵심은 "영속성 컨텍스트가 연결돼 있지 않아서"가 아니라, **`consume()`의 실제 흐름에서 벌크 업데이트 이후 `UploadSession`을 컨텍스트에서 다시 읽어와 신뢰해야 하는 코드 경로가 애초에 없다는 것**이다.
+<br>
+
+---
+
+### 3. 문제는 조건부 UPDATE가 아니라 `clearAutomatically = true`였습니다
+
+업로드 세션을 변경하는 쿼리에는 다음 설정이 붙어 있었습니다.
 
 ```java
-public boolean consume(String key) {
-    if (uploadSessionRepository.markConsumedIfIssued(key) == 1) {
-        return true;                 // 성공: UploadSession을 다시 조회하지 않고 바로 반환
+@Modifying(clearAutomatically = true)
+```
+
+`@Modifying`을 이용한 JPQL UPDATE는 일반적인 엔티티 수정 방식과 동작이 다릅니다.
+
+일반적인 방식은 다음과 같습니다.
+
+```
+DB
+ ↓
+JPA가 객체를 관리
+ ↓
+객체 값 변경
+ ↓
+JPA가 변경을 감지
+ ↓
+DB UPDATE
+```
+
+반면 벌크 UPDATE는 중간의 객체 관리 과정을 거치지 않고 DB를 바로 수정합니다.
+
+```
+JPA가 관리 중인 객체
+        │
+        │ 거치지 않음
+        ▼
+DB 직접 UPDATE
+```
+
+이 때문에 DB는 변경됐는데 JPA가 이미 가지고 있던 객체에는 이전 값이 남아 있을 수 있습니다.
+
+이런 오래된 값을 다시 사용하는 문제를 방지하기 위해 `clearAutomatically = true`를 사용하고 있었습니다.
+
+벌크 UPDATE가 끝나면 JPA가 관리하고 있던 객체들을 제거하고, 이후 다시 조회할 때 DB에서 최신 값을 읽도록 하는 방식입니다.
+
+<br>
+
+---
+
+### 4. 하지만 `clearAutomatically`는 업로드 세션만 제거하지 않는다
+
+여기서 문제가 발생했습니다.
+
+`clearAutomatically = true`는 방금 수정한 업로드 세션만 JPA의 관리 대상에서 제거하는 것이 아니였습니다.
+
+현재 트랜잭션에서 JPA가 관리하고 있던 객체 전체를 관리 대상에서 제거합니다.
+
+픽업 완료 흐름에서는 이미 그 전에 배달 정보를 조회한 상태였습니다.
+
+따라서 실제 흐름은 다음과 같았습니다.
+
+```
+1. 배달 정보 조회
+
+   delivery = 픽업중(PICKUP_NORMAL)
+
+   JPA 관리 대상
+   └─ delivery
+
+2. 픽업 인증 사진 확인
+
+   업로드 세션을 CONSUMED로 UPDATE
+   ↓
+   clearAutomatically 실행
+   ↓
+   JPA가 관리 중인 객체 전체 제거
+
+3. 결과
+
+   delivery 객체는 메모리에는 존재
+   하지만 더 이상 JPA가 관리하지 않음
+
+4. 배달 상태 변경
+
+   픽업중(PICKUP_NORMAL) → 물품 배송중(DELIVERING)
+
+   메모리의 객체 값은 정상적으로 변경
+
+5. 트랜잭션 종료
+
+   JPA 관리 대상에 delivery가 없음
+   ↓
+   변경 사실을 확인하지 못함
+   ↓
+   DB UPDATE가 실행되지 않음
+```
+
+이를 그림으로 확인하면 아래와 같습니다.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Service as 비즈니스 로직
+    participant PC as 영속성 컨텍스트(1차 캐시)
+    participant DB as 데이터베이스
+
+    Note over Service, DB: 1. 배달 정보 조회
+    Service->>DB: delivery 조회
+    DB-->>PC: Entity 로드
+    PC-->>Service: delivery 반환 (영속 상태: PICKUP_NORMAL)
+
+    Note over Service, DB: 2. 벌크 연산 & 캐시 클리어
+    Service->>DB: 세션 UPDATE (CONSUMED)
+    Note over PC: clearAutomatically 실행<br/>(1차 캐시 초기화)
+
+    Note over Service, DB: 3 & 4. 준영속 객체 수정
+    Note over Service: delivery는 준영속 상태(Detached)<br/>상태값만 변경 (DELIVERING)
+
+    Note over Service, DB: 5. 트랜잭션 커밋
+    Service->>PC: 트랜잭션 종료 (Flush 시도)
+    Note over PC: 1차 캐시가 비어있어<br/>변경 감지(Dirty Checking) 불가
+    Note over DB: ❌ UPDATE 쿼리 발생하지 않음
+```
+
+핵심은 `delivery` 객체 자체가 사라진 것은 아니라는 점입니다.
+
+<br>
+
+자바 객체는 그대로 남아 있기 때문에 다음 상태 변경도 정상적으로 실행됩니다.
+
+```
+픽업중(PICKUP_NORMAL) → 물품 배송중(DELIVERING)
+```
+
+따라서 이 객체를 기반으로 응답을 만들면 API에서는 `물품 배송중(DELIVERING)` 상태가 반환됩니다.
+
+하지만 JPA는 이미 해당 객체를 관리하지 않고 있기 때문에 DB에는 아무런 UPDATE도 실행하지 않습니다.
+
+이 때문에 다음과 같은 이상한 결과가 만들어졌습니다.
+
+```
+메모리의 delivery : 물품 배송중(DELIVERING)
+DB의 delivery     : 픽업중(PICKUP_NORMAL)
+```
+
+즉, API는 성공한 것처럼 보이지만 실제 데이터는 변경되지 않는 상황이었습니다.
+(Java 객체의 멤버만 값이 수정 되고, 이를 JPA가 자동으로 DB에 반영해주지 못하는 상태)
+
+<br>
+
+---
+
+### 5. 호출 순서만 변경하는 것으로는 해결되지 않는다
+
+처음에는 다음과 같이 순서를 조정하는 방법도 생각할 수 있습니다.
+
+```
+인증 사진 확인
+        ↓
+배달 상태 변경
+```
+
+하지만 실제 구조에서는 배달 정보를 그보다 앞에서 이미 조회하고 있었습니다.
+
+전체 흐름은 다음과 같습니다.
+
+```
+배달 정보 조회
+        ↓
+인증 사진 확인
+        ↓
+배달 상태 변경
+```
+
+따라서 인증 사진 확인 과정에서 영속성 컨텍스트가 초기화되면 이미 조회한 배달 객체는 그대로 관리 대상에서 빠집니다.
+
+즉, 상태 변경 코드의 위치만 바꾸는 것으로는 근본적으로 해결할 수 없었습니다.
+
+관리 대상에서 빠진 객체를 다시 DB에서 조회하거나 다시 관리 대상에 포함시키는 방법도 있지만, 현재 문제에서는 더 단순한 해결책이 있었습니다.
+
+<br>
+
+---
+
+### 6. `clearAutomatically`가 정말 필요한지 다시 확인
+
+`clearAutomatically = true`를 사용한 원래 목적은 벌크 UPDATE 이후 오래된 업로드 세션 정보를 다시 읽는 상황을 방지하기 위해서였고, 일반적인 상황에서는 붙이는게 관례입니다.
+
+하지만 원인이 이 clearAutomatically였으니, 실제 업로드 세션 소비 흐름을 다시 확인했습니다.
+
+동작은 다음과 같습니다.
+
+```
+업로드 세션을 CONSUMED로 변경 시도
+        ↓
+수정된 행이 1개인가?
+        ├─ 예 → 성공 반환
+        │
+        └─ 아니오 → 해당 키가 존재하는지만 확인 후 실패 반환
+```
+
+성공한 경우에는 UPDATE 결과가 1건인지 확인한 뒤 바로 종료합니다.
+
+```
+UPDATE 성공
+→ 1 반환
+→ 성공 처리
+```
+
+업로드 세션을 다시 조회해 `status == CONSUMED`인지 검사하지 않습니다.
+
+따라서 JPA 안에 이전 `ISSUED` 상태의 객체가 남아 있다고 해도 이 값을 다시 사용하는 코드가 없습니다.
+
+실패한 경우에도 DB에 해당 키가 존재하는지 확인하기 위한 조회만 수행하며, 조회한 상태값을 기반으로 추가 상태 전이를 수행하지 않습니다.
+
+즉, 현재 흐름에서는 `clearAutomatically`가 방지하려던 문제가 실제로 발생하지 않는 구조였습니다.
+
+<br>
+
+---
+
+### 7. 각 방법을 비교
+
+#### `clearAutomatically = true` 유지
+
+clearAutomatically의 장점은 벌크 UPDATE 이후 JPA가 오래된 객체를 다시 사용하는 문제를 방지할 수 있다는 점입니다.
+
+하지만 현재처럼 다른 도메인의 처리 과정에서 호출되면 배달 객체까지 관리 대상에서 제거됩니다.
+
+```
+업로드 세션 UPDATE
+        ↓
+영속성 컨텍스트 전체 초기화
+        ↓
+배달 객체까지 관리 대상에서 제거
+```
+
+결국 업로드 세션을 보호하기 위한 설정이 배달 상태 변경을 방해하게 됩니다.
+
+<br>
+
+#### 배달 정보를 다시 조회
+
+업로드 세션을 처리한 이후 배달 정보를 DB에서 다시 조회하면 다시 JPA의 관리 대상으로 만들 수 있습니다.
+
+```
+배달 정보 조회
+        ↓
+업로드 세션 처리
+        ↓
+배달 정보 다시 조회
+        ↓
+상태 변경
+```
+
+Java 수도 코드로 예를 들면
+
+```java
+@Service
+@Transactional
+public class MemberService {
+
+    public void updateAndProcess(Long memberId) {
+        Member member = memberRepository.findById(memberId).orElseThrow();
+				
+				// !! 이 과정 내부에서 clearAutomatically를 쓴다고 가정
+        memberRepository.updateStatus(memberId, "ACTIVE");
+				
+				// 다시 재조회!!
+        Member updatedMember = memberRepository.findById(memberId).orElseThrow();
+			  // 다른 비즈니스 로직 수행
     }
-    findByKey(key);                  // 실패: "존재하는지"만 확인, status값을 근거로 뭔가 판단하지 않음
-    return false;
 }
 ```
 
-- 성공 경로(`rows == 1`): 벌크 UPDATE의 반환값만으로 판단이 끝나고, `UploadSession` 엔티티를 다시 읽어서 뭔가를 검사하지 않는다.
-- 실패 경로(`rows == 0`): `findByKey`는 "그 key가 DB에 존재하긴 하는지"를 확인하는 용도이지, 그 엔티티의 `status` 필드가 최신인지 아닌지에 의존해서 로직을 분기하지 않는다.
+이런식으로 구현 해야합니다.
 
-즉 `clearAutomatically`가 막아주려던 위험(=벌크 업데이트 뒤 stale한 `UploadSession`을 다시 읽어서 잘못 판단하는 것)이, 이 호출부에서는 **애초에 실현될 수 없는 위험**이었다. 영속성 컨텍스트 자체는 여전히 살아있고 `delivery` 같은 다른 엔티티도 계속 managed 상태로 남아있다(오히려 그게 우리가 원하는 상태). 다만 `UploadSession` 쪽에서 그 컨텍스트를 "다시 신뢰해서 읽는" 지점이 없었을 뿐이다.
+<br>
 
-## 교훈 / 예방책
+하지만 이 방법은 기존 설정을 유지할 수 있다는 장점은 있지만, 영속성 컨텍스트 전체를 초기화한 뒤 필요한 데이터를 다시 조회해야 하는 코드가 추가됩니다.
 
-- **`@Modifying(clearAutomatically = true)`는 "전체" 영속성 컨텍스트를 비운다.** 그 쿼리가 다른 도메인의 트랜잭션 안에서 호출될 수 있다면, 그쪽에서 아직 flush되지 않은/이후에 수정될 managed 엔티티를 조용히 detach시킬 수 있다.
-- 벌크 `@Modifying` 쿼리와 **엔티티 dirty checking을 같은 트랜잭션에서 섞을 때** 특히 주의한다.
-- 크로스도메인으로 호출되는 서비스/리포지토리 메서드에 `clearAutomatically`/`clear()`를 넣을 때는, 호출자가 들고 있을 수 있는 다른 엔티티에 미치는 영향을 반드시 고려한다.
-- `clearAutomatically`가 막으려는 stale read가 **실제로 그 호출부에 존재하는지** 확인한다. 필요 없다면 넣지 않는다.
+<br>
 
-## 해결 방안
+#### `clearAutomatically = true` 제거
 
-`markConsumedIfIssued`에서 `clearAutomatically = true`를 제거한다.
-
-- `markConsumedIfIssued`의 유일한 호출부인 `consume()`은 벌크 업데이트 이후 그 세션의 status를 다시 읽지 않는다. (성공 시 즉시 `true` 반환, 0일 때만 `findByKey`로 "존재 여부"만 확인 — status는 검사하지 않음.)
-- 즉 `clearAutomatically`가 막아주던 stale read가 이 경로엔 존재하지 않으므로 제거해도 upload 도메인 동작은 그대로이고, `delivery` detach 문제만 사라진다.
+조건부 UPDATE 자체는 그대로 유지하고, 자동 초기화만 제거하는 방법입니다.
 
 ```java
-@Modifying   // clearAutomatically = true 제거
+@Modifying
 @Query("""
         UPDATE UploadSession s
-        SET s.status = ...CONSUMED, s.consumedDtm = CURRENT_TIMESTAMP
-        WHERE s.s3Key = :s3Key AND s.status = ...ISSUED
+        SET s.status = ...CONSUMED,
+            s.consumedDtm = CURRENT_TIMESTAMP
+        WHERE s.s3Key = :s3Key
+          AND s.status = ...ISSUED
         """)
 int markConsumedIfIssued(@Param("s3Key") String s3Key);
 ```
 
-### 검증 방법
+업로드 세션 소비 과정에서는 벌크 UPDATE 이후 해당 객체의 최신 상태를 다시 읽어 사용하는 흐름이 없기 때문에 기존 동작에는 영향을 주지 않습니다.
 
-1. `./gradlew build` — 컴파일 + 기존 테스트 통과.
-2. 배달 시작(`PICKUP_NORMAL` 생성) → 픽업 인증 업로드 완료 → `pickup-finish` 호출 후, **새 조회로 DB의 `delivery_cd`가 `DELIVERING`인지** 확인(응답 DTO가 아니라 DB에서 확인).
-3. 같은 방식으로 `finish` → `DELIVERED` 반영 확인.
-4. 같은 key로 재시도 시 `consume` 멱등 동작 유지 확인.
+반면 영속성 컨텍스트 전체가 초기화되지 않으므로 기존에 조회했던 배달 객체도 계속 JPA의 관리 대상으로 유지됩니다.
+
+```
+배달 정보 조회
+        ↓
+업로드 세션 CONSUMED 처리
+        ↓
+배달 객체는 계속 JPA 관리 상태 유지
+        ↓
+배달 상태를 물품 배송중(DELIVERING)으로 변경
+        ↓
+트랜잭션 종료
+        ↓
+JPA가 상태 변경을 감지
+        ↓
+DB UPDATE
+```
+
+현재 구조에서는 가장 단순하게 문제의 원인을 제거할 수 있는 방법이었습니다.
+
+---
+
+## 최종 결정
+
+업로드 세션을 소비하는 조건부 UPDATE에서 `clearAutomatically = true`를 제거하기로 결정했습니다.
+
+```java
+@Modifying
+@Query("""
+        UPDATE UploadSession s
+        SET s.status = ...CONSUMED,
+            s.consumedDtm = CURRENT_TIMESTAMP
+        WHERE s.s3Key = :s3Key
+          AND s.status = ...ISSUED
+        """)
+int markConsumedIfIssued(@Param("s3Key") String s3Key);
+```
+
+조건부 UPDATE를 사용한 이유였던 동시성 제어는 그대로 유지합니다.
+
+대신 현재 코드에서 필요하지 않은 영속성 컨텍스트 전체 초기화를 제거해 다른 도메인의 객체가 의도치 않게 관리 대상에서 빠지는 문제를 막습니다.
+
+<br>
+
+---
+
+### 배운 점
+
+이번 문제의 핵심은 `clearAutomatically = true`가 특정 엔티티만 정리하는 옵션이 아니라 현재 영속성 컨텍스트 전체에 영향을 준다는 점이었습니다.
+
+특히 이 서비스처럼 하나의 작업에서 배달, 업로드 등 여러 도메인의 로직을 함께 처리하는 경우 한쪽에서 영속성 컨텍스트를 초기화하면 다른 쪽에서 변경 중이던 객체까지 영향을 받을 수 있습니다.
+
+따라서 벌크 UPDATE에 `clearAutomatically = true`를 관례적으로 추가하기보다, 벌크 UPDATE 이후 실제로 오래된 엔티티를 다시 사용하는 흐름이 있는지 확인한 뒤 필요한 경우에만 사용하는 것이 적절하다고 판단했습니다.
