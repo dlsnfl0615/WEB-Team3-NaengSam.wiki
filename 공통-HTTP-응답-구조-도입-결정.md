@@ -158,5 +158,7 @@ Axios는 기본적으로 4xx/5xx 응답을 fulfilled handler가 아니라 reject
 -새로운 파일, 바이너리, 스트림 응답이나`global`하위 JSON 컨트롤러를 추가할 때 Advice 적용 여부를 검토한다.
 -응답 DTO는 프로젝트 규약에 따라 Java `record`를 우선 사용한다.
 
-## 참고-Spring Framework `ResponseBodyAdvice`공식 문서
--논의 당시 참고한 구현 사례
+## 참고
+- Spring Framework `ResponseBodyAdvice`공식 문서
+- 논의 당시 참고한 구현 사례
+- [7/21 회의록(노션)](https://app.notion.com/p/07-21-1-3a319935b8ae80b499f7e8c0ffda1aeb?source=copy_link#3a419935b8ae8004a3bcd117d604875c)
