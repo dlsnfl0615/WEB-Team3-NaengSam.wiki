@@ -206,7 +206,6 @@ GPS는 게임의 프레임 동기화처럼 0.1초 단위의 정밀도를 요구�
 
 SSE 선택이 곧 전달 보장이나 상태 정합성을 자동으로 해결해 주는 것은 아니다. 다음 원칙을 함께 적용한다.
 
-- **이벤트에 순서 식별자를 부여한다.** 각 이벤트에 단조 증가 ID 또는 도메인 버전을 포함한다.
 - **중복 수신을 허용하고 멱등하게 처리한다.** 재연결 과정에서 같은 이벤트를 다시 받아도 화면 상태가 깨지지 않아야 한다.
 - **현재 상태를 진실의 원천으로 둔다.** 이벤트는 변경 알림이며, 최종 정합성은 REST 조회 결과를 기준으로 한다.
 - **이벤트는 작게 유지한다.** 주문 전체 객체 대신 주문 ID, 상태, 발생 시각, 버전 등만 보낸다.
@@ -222,9 +221,3 @@ SSE 선택이 곧 전달 보장이나 상태 정합성을 자동으로 해결해
 - [우아한형제들 기술블로그, Server-Sent Events로 실시간 알림 전달하기](https://techblog.woowahan.com/23199/)
 - [MDN, Using server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events)
 - [WHATWG HTML Standard, Server-sent events](https://html.spec.whatwg.org/multipage/server-sent-events.html)
-
----
-
-**문서 상태:** 결정됨  
-**결정:** REST API + Action Queue + SSE  
-**재검토 조건:** 클라이언트와 서버가 같은 연결에서 고빈도·저지연 양방향 메시지를 지속적으로 교환해야 하는 요구사항이 생길 때
