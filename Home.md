@@ -2,7 +2,7 @@
 
 
 <div align="center">
-<img width="100%" height="100%" alt="image" src="https://github.com/user-attachments/assets/dcd28b0c-6e07-4a7a-9aee-f8418e4f48c0" />
+<img width="100%" height="100%" alt="symboorm-hero-image" src="https://github.com/user-attachments/assets/9a096087-cd3b-4731-8fcb-eebf79941bbf" />
 
 
 # 쉼, 부름 
