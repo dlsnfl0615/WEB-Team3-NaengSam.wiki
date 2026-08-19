@@ -63,7 +63,7 @@ public void acceptOffer(UUID offerId, UUID dreamiId) {
 ```mermaid
 sequenceDiagram
     participant D1 as 드리미 A (선착순 승자)
-    participant D2 as 드리미 B (선착순 패자, 늦게 커밋)
+    participant D2 as 드리미 B (선착순 패자·늦게 커밋)
     participant DB as ORDERS 테이블
     participant BR as 부르미
 
@@ -139,28 +139,24 @@ WHERE order_id = :orderId AND order_cd = 'MATCHING'
 sequenceDiagram
     participant A as 드리미 A
     participant B as 드리미 B
-    participant DB as ORDERS (락 대상 행)
+    participant DB as ORDERS 락 대상 행
 
-    rect rgb(255, 235, 235)
-    Note over A,B,DB: 시나리오 1 — 락만 걸고 여전히 무조건 쓰기 (틀린 방식)
+    Note over A,DB: 시나리오 1: 락만 걸고 여전히 무조건 쓰기 (틀린 방식)
     A->>DB: 락 획득
     A->>DB: 상태 확인 없이 PENDING으로 값 수정
-    A->>DB: 락 해제 (커밋)
-    B->>DB: (A가 끝날 때까지 대기) 락 획득
-    B->>DB: 상태 확인 없이 PENDING으로 값 수정 → A의 결과를 그대로 덮어씀
-    B->>DB: 락 해제 (커밋)
-    Note over DB: 순서만 강제됐을 뿐, 문제가 그대로 재현됨
-    end
+    A->>DB: 락 해제(커밋)
+    B->>DB: A가 끝날 때까지 대기 후 락 획득
+    B->>DB: 상태 확인 없이 PENDING으로 값 수정, A의 결과를 그대로 덮어씀
+    B->>DB: 락 해제(커밋)
+    Note over DB: 순서만 강제됐을 뿐 문제가 그대로 재현됨
 
-    rect rgb(230, 245, 230)
-    Note over A,B,DB: 시나리오 2 — 락 + 락 안에서 재확인 (채택한 방식)
-    A->>DB: 락 획득 (FOR UPDATE로 조회)
-    A->>DB: 상태 확인 → MATCHING 맞음
-    A->>DB: PENDING으로 수정 후 락 해제 (커밋)
-    B->>DB: (A가 끝날 때까지 대기) 락 획득 (FOR UPDATE로 다시 조회)
-    B->>DB: 상태 확인 → 이번엔 A가 바꿔놓은 최신값이 보임 (MATCHING 아님)
-    B->>A: "MATCHING 아님" 판정 → 쓰지 않고 ALREADY_ACCEPTED_BY_OTHER 예외
-    end
+    Note over A,DB: 시나리오 2: 락 다음 재확인까지 하는 방식 (채택한 방식)
+    A->>DB: 락 획득(FOR UPDATE로 조회)
+    A->>DB: 상태 확인, MATCHING 맞음
+    A->>DB: PENDING으로 수정 후 락 해제(커밋)
+    B->>DB: A가 끝날 때까지 대기 후 락 획득(FOR UPDATE로 다시 조회)
+    B->>DB: 상태 확인, 이번엔 A가 바꿔놓은 최신값이 보임(MATCHING 아님)
+    B->>A: MATCHING 아님 판정. 쓰지 않고 ALREADY_ACCEPTED_BY_OTHER 예외
 ```
 
 즉 핵심은 락 자체가 아니라, **락을 잡은 뒤 최신 상태를 다시 확인(재확인)하고 나서야 쓴다**는 순서입니다.
