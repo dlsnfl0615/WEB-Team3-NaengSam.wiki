@@ -16,7 +16,7 @@
 
 - [[깃 컨벤션]]
 
-[**📋 기획안**](https://app.notion.com/p/3a119935b8ae8026949bccdf567f6850?source=copy_link)
+📋 [**기획안**](https://app.notion.com/p/3a119935b8ae8026949bccdf567f6850?source=copy_link)
 
 **🧠 기술 결정 기록 (ADR)**
 
@@ -55,7 +55,7 @@
 - [[매칭 단계 취소시 포인트 이중 환불 문제]]
 - [[로컬 DevStorage 사용시 로그인 상태에서도 401 UNAUTHORIZED 뜨던 문제]]
 
-**[[🗓️ 데일리 스크럼|데일리-스크럼]]**
+**🗓️ [[데일리 스크럼|데일리-스크럼]]**
 
 ---
 
