@@ -125,7 +125,7 @@ WHERE order_id = :orderId AND order_cd = 'MATCHING'
 
 ### "락만 걸면 해결되는 것 아닌가?"에 대한 확인
 
-락을 도입할 때 흔히 하는 오해가 있습니다. **락은 "동시에 들어오지 못하게" 순서를 강제할 뿐, 락을 잡은 다음에 무엇을 할지는 여전히 코드가 판단해야 합니다.** 아래 두 시나리오를 비교하면 그 차이가 드러납니다.
+**락은 "동시에 들어오지 못하게" 순서를 강제할 뿐, 락을 잡은 다음에 무엇을 할지는 여전히 코드가 판단해야 합니다.** 아래 두 시나리오를 비교하면 그 차이가 드러납니다.
 
 ```mermaid
 sequenceDiagram
@@ -218,61 +218,3 @@ public void acceptOffer(UUID offerId, UUID dreamiId) {
 ```
 
 `findByOrderId(orderId)`를 호출하는 순간 해당 행에 DB 락이 걸립니다. 뒤이어 도착한 다른 드리미의 요청은 앞의 트랜잭션이 커밋될 때까지 이 지점에서 대기하고, 대기가 끝나면 이미 바뀐 최신 상태(`PENDING_BOORMI_CONFIRMATION`)를 다시 읽게 되므로 무조건 통과하는 일이 없어집니다.
-
-## 5. 최초 수정 이후의 후속 강화
-
-최초 수정(`123cd76b`)은 레이스 자체는 막았지만 이후 두 차례 더 다듬어졌습니다.
-
-### 5.1 에러 세분화 — "다른 드리미 선점"과 "그 외 수락 불가 상태" 구분 (`25e74747`)
-
-최초 수정은 `MATCHING`이 아니면 무조건 `ALREADY_ACCEPTED_BY_OTHER`를 던졌습니다. 그런데 주문이 취소되거나 완료된 경우처럼 다른 드리미와 전혀 무관한 상태까지 "다른 드리미가 선점했다"고 잘못 안내하는 문제가 있었습니다. 그래서 `PENDING_BOORMI_CONFIRMATION`(다른 드리미가 선점한 경우)과 그 외 비-`MATCHING` 상태(`NOT_ACCEPTABLE_STATUS`)를 분리했습니다.
-
-### 5.2 멱등 처리 — 본인의 재시도는 조용히 통과 (`c9bda365`)
-
-더블클릭이나 네트워크 재시도로 같은 드리미가 같은 오퍼를 두 번 수락 요청하면, 이미 자신이 성공시킨 요청인데도 "다른 드리미가 선점했다"는 잘못된 에러가 나갔습니다. `markPendingBoormiConfirmation`이 수락한 드리미의 id를 `Orders.dreami_id`에 기록해두게 하고(부르미가 거절하면 `rejectDreami()`가 다시 비웁니다), 재시도 시 `dreami_id`가 본인이면 예외 없이 조용히 반환하도록 고쳤습니다. 이후 같은 드리미의 "이전 성공 재시도"와 "그 사이 새로 발급된 다른 오퍼"를 구분하기 위해, `dreamiId` 일치만이 아니라 지금 확정 대기 중인 `pendingOfferId`까지 함께 일치하는지 보도록 한 번 더 다듬어졌습니다(`2d25c2cc`).
-
-### 5.3 만료된 오퍼 자체를 걸러내는 방어선 (`isDreamiOfferAcceptable`)
-
-`isDreamiOfferOwner`는 "이 제안이 나에게 온 것인가"만 확인하므로, 매칭 엔진이 이미 타임아웃으로 `DREAMI_EXPIRED` 처리한 오래된 오퍼여도 대상 드리미만 일치하면 통과해버립니다. `isDreamiOfferAcceptable`은 여기에 더해 제안의 상태가 아직 `OFFERED`인지, TTL이 지나지 않았는지까지 확인해, DB를 건드리기 전에 이미 만료된 제안의 수락을 커밋 전 단계에서 차단합니다. 이는 `ORDERS` 테이블의 레이스와는 별개로, 매칭 엔진(인메모리) 쪽 상태와 DB 쪽 상태가 서로 다른 시점에 만료될 수 있다는 점을 보완하는 방어선입니다.
-
-## 6. 조건부 UPDATE(③)를 배제한 이유를 뒷받침하는 실제 사례
-
-3번에서 조건부 UPDATE 방식을 "지금은 안전하지만 나중에 재발할 수 있는 숨은 전제조건"이라는 이유로 탈락시켰습니다. 이 판단은 추상적인 우려가 아니라, 이 프로젝트에 실제로 있었던 사고에 근거합니다.
-
-업로드 도메인의 `UploadSessionRepository.markConsumedIfIssued`는 조건부 UPDATE(③과 같은 계열의 패턴)로 세션 상태를 원자적으로 전이시킵니다.
-
-```java
-/**
- * status가 ISSUED일 때만 CONSUMED로 원자적으로 전이시킨다. 동시에 같은 key로 호출돼도 이 조건부 UPDATE 자체가
- * DB row-lock으로 원자적이라, 딱 한 트랜잭션만 1을 받고 나머지는 0을 받는다.
- *
- * @return 이번 호출로 전이시켰으면 1, 이미 CONSUMED거나 존재하지 않으면 0
- */
-@Modifying
-@Query("""
-        UPDATE UploadSession s
-        SET s.status = com.naengsam.quick.domain.upload.entity.UploadSessionCd.CONSUMED,
-            s.consumedDtm = CURRENT_TIMESTAMP
-        WHERE s.s3Key = :s3Key
-          AND s.status = com.naengsam.quick.domain.upload.entity.UploadSessionCd.ISSUED
-        """)
-int markConsumedIfIssued(@Param("s3Key") String s3Key);
-```
-
-이 자체는 원자적이고 문제가 없습니다. 문제는 `@Modifying`에 `clearAutomatically = true`를 켰을 때 발생했습니다. 이 옵션은 JPQL `UPDATE`를 실행한 뒤 **영속성 컨텍스트 전체를 비웁니다(clear)**. 그런데 같은 트랜잭션 안에서 이 쿼리와는 무관한 `Delivery` 엔티티를 이미 로드해서 필드를 바꿔둔 상태였다면, 그 `Delivery` 엔티티도 함께 detach되어 버립니다. detach된 엔티티에 가한 변경은 이후 flush에도 반영되지 않고, **예외도 없이 조용히 사라집니다.** 실제로 이 때문에 픽업 완료 처리가 반영되지 않는 버그가 있었고, 회귀 테스트로 남아 있습니다(`UploadSessionRepositoryIntegrationTest.java:24-27`).
-
-```java
-/**
- * markConsumedIfIssued 가 같은 트랜잭션의 다른(이미 로드된) 엔티티를 영속성 컨텍스트에서 detach시키지 않는지 검증한다.
- * clearAutomatically를 켜면 이 쿼리와 무관한 Delivery까지 detach돼, 이후 그 엔티티에 가한 변경(dirty checking)이
- * 조용히 사라진다(예외 없음) — 픽업 완료 처리가 반영되지 않는 실제 버그의 재현.
- */
-```
-
-`acceptOffer`가 조건부 UPDATE(③)로 구현되었다면 지금은 다른 엔티티를 함께 건드리지 않으니 당장은 안전합니다. 하지만 이 사례가 보여주듯, "영속성 컨텍스트를 우회하는 코드가 지금은 안전하다"는 판단은 그 메서드에 로직이 추가되는 순간 깨질 수 있는 전제입니다. 비관적 락(⑤)은 영속성 컨텍스트를 그대로 쓰기 때문에 이런 종류의 위험이 애초에 존재하지 않습니다.
-
-## 참고
-
-- 최초 수정 커밋: `123cd76b` (BE/Fix : 여러 드리미가 동시에 오퍼 수락 시 발생하는 read-check-write 레이스 수정)
-- 후속 강화 커밋: `25e74747`(에러 세분화), `c9bda365`(멱등 처리), `2d25c2cc`(pendingOfferId 점검 보강)
-- 관련 팀 문서: [docs/hyeonseo/dreami/overview.md](https://github.com/softeerbootcamp-8th/WEB-Team3-NaengSam/blob/develop/docs/hyeonseo/dreami/overview.md) 4번 섹션(오퍼 수락/거절)
