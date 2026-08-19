@@ -64,7 +64,7 @@
 
 게다가 주문자 화면은 자기 연결이 끊긴 동안에는 배달원 관련 배너를 아예 띄우지 않고, 문구가 다른 별도 배너를 보여주도록 설정했습니다.
 
-<img width="1080" height="1814" alt="image" src="https://github.com/user-attachments/assets/1c88bb88-7b0a-4334-9694-67c133b0f63a" />
+<img width="540" height="907" alt="image" src="https://github.com/user-attachments/assets/1c88bb88-7b0a-4334-9694-67c133b0f63a" />
 
 <sub>(이 사진은 주문자(부르미)가 바라보는 화면입니다)</sub>)
 
