@@ -2,7 +2,7 @@
 
 
 <div align="center">
-<img width="100%" height="100%" alt="image" src="https://github.com/user-attachments/assets/76ad35b2-b39a-4a4d-9ce9-c0231126c10a" />
+<img width="100%" height="100%" alt="image" src="https://github.com/user-attachments/assets/dcd28b0c-6e07-4a7a-9aee-f8418e4f48c0" />
 
 
 # 쉼, 부름 
