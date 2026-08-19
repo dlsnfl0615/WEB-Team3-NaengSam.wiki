@@ -2,15 +2,9 @@
 
 여러 드리미가 같은 주문(오퍼)에 동시에 "수락" 버튼을 누르면, 이미 확정된 주문을 나중에 커밋된(선착순에서 진) 트랜잭션이 되돌려버리는 동시성 버그가 있었습니다. 부하테스트 기준 200건 중 4건(약 1%)에서 재현됐고, 그중 1건은 실제로 배달이 시작되지 않는 서비스 장애로 이어졌습니다.
 
-원인은 `DreamiService.acceptOffer()`가 주문의 현재 상태를 확인하지 않고 무조건 상태를 전이시키던 read-check-write 레이스였습니다. `OrderRepository.findByOrderId`에 `PESSIMISTIC_WRITE` 락을 걸어 check-then-act를 직렬화하는 방식으로 해결했습니다.
+## 오퍼(제안)와 수락 흐름
 
-이 문서는 이 버그가 왜 발생했는지, 어떤 해결책들을 검토했는지, 왜 비관적 락을 최종적으로 선택했는지를 처음 이 코드를 보는 사람도 따라올 수 있게 정리합니다.
-
-## 배경 지식: 오퍼(제안)와 수락 흐름
-
-이 프로젝트에서 배달원을 "드리미", 주문자를 "부르미"라고 부릅니다. 매칭은 다음 순서로 진행됩니다.
-
-1. 부르미가 주문을 등록하면 매칭 엔진(`MatchingService`, 인메모리)이 주변의 온라인 드리미들에게 **오퍀(제안, `MatchOffer`)**을 발송합니다. 하나의 주문에는 여러 드리미에게 동시에 제안이 나갈 수 있습니다(`OrderOfferGroup`이 한 주문에 걸린 제안들을 묶어서 관리).
+1. 부르미가 주문을 등록하면 매칭 엔진(`MatchingService`, 인메모리)이 주변의 온라인 드리미들에게 **오퍼(제안, `MatchOffer`)**를 발송합니다. 하나의 주문에는 여러 드리미에게 동시에 제안이 나갈 수 있습니다(`OrderOfferGroup`이 한 주문에 걸린 제안들을 묶어서 관리).
 2. 드리미들은 각자의 화면에서 이 제안을 보고 **선착순으로** 수락 버튼을 누를 수 있습니다. 즉 같은 주문에 대해 여러 드리미가 거의 동시에 `POST /api/v1/dreami/offers/{offerId}/accept`를 호출할 수 있는 구조입니다.
 3. 한 드리미가 수락하면 주문은 `PENDING_BOORMI_CONFIRMATION`(부르미의 최종 확인 대기) 상태가 되고, 부르미가 확정하면 `IN_PROGRESS`(배달 중)로 넘어갑니다.
 4. 나머지 드리미들에게는 "마감됨"을 엔진이 뒤늦게 알려줍니다.
@@ -35,7 +29,7 @@ public enum OrderCd {
 
 ### 1.1 문제가 된 코드
 
-수정 전 `DreamiService.acceptOffer()`는 다음과 같았습니다(`123cd76b`의 부모 커밋 기준).
+수정 전 `DreamiService.acceptOffer()`는 다음과 같았습니다.
 
 ```java
 @Transactional
@@ -56,7 +50,7 @@ public void acceptOffer(UUID offerId, UUID dreamiId) {
 
 `isDreamiOfferOwner`는 "이 제안이 나에게 온 것인가"만 확인할 뿐, 그 제안이 지금도 살아있는 상태(`OFFERED`)인지는 보지 않습니다. 그리고 `order.getOrderCd()`가 이미 `PENDING_BOORMI_CONFIRMATION`이든 `MATCHING`이든 상관없이 항상 `markPendingBoormiConfirmation()`을 호출해 상태를 덮어씁니다.
 
-### 1.2 왜 위험한가 — 동시성 시나리오
+### 1.2 동시성 시나리오
 
 선착순에서 진 드리미(늦게 커밋되는 트랜잭션)도 이 코드를 그대로 통과하기 때문에, 두 트랜잭션이 서로의 결과를 모르는 채로 같은 주문을 각자 갱신하게 됩니다.
 
@@ -79,18 +73,16 @@ sequenceDiagram
     Note over DB,BR: DELIVERY는 이미 생성돼 살아있는데<br/>ORDERS만 되감겨 두 테이블이 불일치
 ```
 
-이 시나리오에서 두 가지가 겹쳐서 피해를 키웁니다.
-
+#### 원인
 - **check-then-act에 락이 없음**: Tx-A와 Tx-B가 같은 `MATCHING` 스냅샷을 동시에 읽고, 둘 다 "통과"로 판단합니다. 나중에 커밋되는 쪽이 최종 승자가 되어버립니다.
 - **전체 컬럼 dirty-checking UPDATE**: `Orders`에 `@Version`도 `@DynamicUpdate`도 없어서, Hibernate는 변경된 컬럼만이 아니라 엔티티의 **모든 컬럼**을 UPDATE에 포함시킵니다. Tx-B는 자기 트랜잭션이 시작될 때 읽은 낡은 스냅샷(`dreami_id=null`, `order_cd=MATCHING`이었다가 코드로 바꾼 `PENDING_BOORMI_CONFIRMATION`)을 그대로 갖고 있다가, 커밋 시점에 그 낡은 값들까지 통째로 다시 써버립니다. 그 결과 Tx-A가 이미 확정해놓은 `dreami_id=A`, `order_cd=IN_PROGRESS`까지 함께 지워집니다.
 
 ## 2. 이 문제로 실제 발생한 장애
 
-- 부하테스트 200건 중 4건(≈1%)에서, 이미 `IN_PROGRESS`로 확정된 주문이 나중에 커밋된 패자 트랜잭션에 의해 `order_cd=PENDING`(정확히는 `PENDING_BOORMI_CONFIRMATION`), `dreami_id=null`로 되돌아갔습니다. 이때 `DELIVERY`는 이미 생성되어 살아있는데 `ORDERS`만 되감겨 두 테이블 사이 정합성이 깨졌습니다.
+- 부하테스트 200건 중 4건(≈1%)에서, 이미 `IN_PROGRESS`로 확정된 주문이 나중에 커밋된 패자 트랜잭션에 의해 `order_cd=PENDING_BOORMI_CONFIRMATION`, `dreami_id=null`로 되돌아갔습니다. 이때 `DELIVERY`는 이미 생성되어 살아있는데 `ORDERS`만 되감겨 두 테이블 사이 정합성이 깨졌습니다.
 - 그중 1건은 되감기가 **배달 시작 처리보다 먼저** 발생했습니다. 매칭 엔진이 주문을 재조회했을 때 `IN_PROGRESS`가 아니라고 판단해 배달 자체가 시작되지 않는 실제 서비스 장애로 이어졌습니다.
-- 나머지 사례들은 SSE `DELIVERY_STARTED_*` 알림이 드리미/부르미에게 전달되지 않는 현상으로 나타났습니다. 이는 별개의 SSE 버그가 아니라, `ORDERS` 상태가 예상과 다르게 되감긴 결과로 알림 발송 조건이 성립하지 않아 생긴 이 문제의 하위 증상입니다.
 
-## 3. 검토한 해결책과 트레이드오프
+## 3. 해결방안들
 
 동시성 문제를 해결하는 5가지 방식을 비교했습니다.
 
