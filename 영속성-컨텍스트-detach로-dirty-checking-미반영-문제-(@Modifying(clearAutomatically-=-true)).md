@@ -129,7 +129,7 @@ ISSUED → CONSUMED
 JPQL을 이용해서 다음과 같은 조건부 UPDATE를 사용하고 있었습니다.
 
 ```java
-@Modifying
+@Modifying(clearAutomatically = true)
 @Query("""
         UPDATE UploadSession s
         SET s.status = com.naengsam.quick.domain.upload.entity.UploadSessionCd.CONSUMED,
